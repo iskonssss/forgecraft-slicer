@@ -161,11 +161,28 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
   <section class="card">
     <h2><span class="n">2</span> Use &amp; size</h2>
-    <div class="seg" role="group" aria-label="How the SVG will be used">
-      <button id="useRaise" aria-pressed="true">Solid shape</button>
-      <button id="useCut" aria-pressed="false">Cutting tool (hole)</button>
+    <div class="seg" role="group" aria-label="How the design will be used" style="grid-template-columns:1fr 1fr 1fr">
+      <button id="useSpin" aria-pressed="true">Spinner</button>
+      <button id="useRaise" aria-pressed="false">Solid shape</button>
+      <button id="useCut" aria-pressed="false">Cutting tool</button>
     </div>
-    <p class="note" id="useNote">Checks the black lines themselves.</p>
+    <p class="note" id="useNote">The design goes inside the Ø36 mm spinner ring with its two pivot cones.</p>
+    <div id="spinFields" style="display:flex;flex-direction:column;gap:10px">
+      <div class="field">
+        <label for="overlapMm">Overlap into the ring</label>
+        <span class="num"><input id="overlapMm" type="number" min="0" max="1.5" step="0.1" value="0.5" inputmode="decimal"><span>mm</span></span>
+        <span class="hint">The design is sized to the biggest that fits, reaching this far into the ring wall so it's attached.</span>
+      </div>
+      <div>
+        <label for="sizePct" style="font-weight:600">Size</label>
+        <div class="rangeRow"><input id="sizePct" type="range" min="60" max="110" step="1" value="100"><output id="sizeOut" for="sizePct">100%</output></div>
+      </div>
+      <div class="row" style="align-items:center">
+        <label for="moveX" style="font-weight:600">Move</label>
+        <span class="num"><input id="moveX" type="number" min="-10" max="10" step="0.5" value="0" inputmode="decimal" aria-label="Move right (mm)"><span>→ mm</span></span>
+        <span class="num"><input id="moveY" type="number" min="-10" max="10" step="0.5" value="0" inputmode="decimal" aria-label="Move up (mm)"><span>↑ mm</span></span>
+      </div>
+    </div>
     <div id="plateBox" hidden>
       <label class="check"><input type="checkbox" id="plateOn" checked> Cutting into a circle</label>
       <div class="field" id="plateField" style="margin-top:8px">
@@ -174,7 +191,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
         <span class="hint">Centred on the design. The rim between the cutter and the circle edge is kept at least as wide as the thinnest printable line.</span>
       </div>
     </div>
-    <div class="field">
+    <div class="field" id="widthField" hidden>
       <label for="widthMm">Final width in Tinkercad</label>
       <span class="num"><input id="widthMm" type="number" min="5" max="300" step="1" value="30" inputmode="decimal"><span>mm</span></span>
       <span class="hint" id="heightHint">Width of the black artwork, not the canvas.</span>
@@ -640,6 +657,7 @@ function makeTabs(F, w, h, ppm, opt) {
     }
     return bq < 0 ? null : { c, x0, y0, ww, wh, fI, fO, dI, dO, best, bq };
   };
+  let clip = null; // set per island: white pixels allowed for the bridge
   const stamp = (ax, ay, bx, by) => {
     const r = half, X0 = Math.max(0, Math.floor(Math.min(ax, bx) - r)), X1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx) + r));
     const Y0 = Math.max(0, Math.floor(Math.min(ay, by) - r)), Y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by) + r));
@@ -647,7 +665,7 @@ function makeTabs(F, w, h, ppm, opt) {
     for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
       let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = Math.max(0, Math.min(1, t));
       const ex = ax + t * dx - x, ey = ay + t * dy - y;
-      if (ex * ex + ey * ey <= r * r) T[y * w + x] = 1;
+      if (ex * ex + ey * ey <= r * r) { const gi = y * w + x; if (lab[gi] || (clip && clip(x, y))) T[gi] = 1; }
     }
   };
   for (let round = 0; round < n; round++) {
@@ -661,8 +679,9 @@ function makeTabs(F, w, h, ppm, opt) {
       for (let i = 0; i < ww * wh; i++) {
         const gx = i % ww, gy = (i - gx) / ww, gi = (gy + y0) * w + gx + x0;
         if (lab[gi]) continue;
-        const a = Math.sqrt(dI[i]); if (a > search) continue;
-        if (a + Math.sqrt(dO[i]) <= best + tol) T[gi] = 1;
+        // only the gap itself: no further from either side than the gap is wide
+        const a = Math.sqrt(dI[i]), o = Math.sqrt(dO[i]);
+        if (a <= best && o <= best + 1.5 && a + o <= best + tol) T[gi] = 1;
       }
       const qx = bq % ww, qy = (bq - qx) / ww;
       let p1 = -1, p2 = -1, d1 = INF, d2 = INF;
@@ -671,6 +690,12 @@ function makeTabs(F, w, h, ppm, opt) {
         const x = i % ww, y = (i - x) / ww, d = (x - qx) ** 2 + (y - qy) ** 2;
         if (fI[i] && d < d1) { d1 = d; p1 = i; } else if (fO[i] && d < d2) { d2 = d; p2 = i; }
       }
+      // the bridge may only cover open space that lies between the two pieces, never stick out past them
+      clip = (x, y) => {
+        const lx = x - x0, ly = y - y0; if (lx < 0 || ly < 0 || lx >= ww || ly >= wh) return false;
+        const i = ly * ww + lx, a = Math.sqrt(dI[i]), o = Math.sqrt(dO[i]);
+        return a <= best && o <= best + half / 2 && a + o <= best + 2 * tol;
+      };
       stamp(p1 % ww + x0, ((p1 / ww) | 0) + y0, p2 % ww + x0, ((p2 / ww) | 0) + y0);
       conn[e.c] = 1; out.linked++;
     }
@@ -716,7 +741,7 @@ function addExtrusion(mesh, rings, ppm, hpx, z0, z1) {
   // flipping y mirrors the winding, so reverse to keep outlines anticlockwise and holes clockwise
   const polys = rings.map(r => cleanRing(r.map(p => [p[0] / ppm, (hpx - p[1]) / ppm]).reverse())).filter(r => r.length >= 3);
   const outers = [], holes = [];
-  for (const r of polys) { const a = ringArea(r); if (Math.abs(a) < 1e-6) continue; (a > 0 ? outers : holes).push({ r, a }); }
+  for (const r of polys) { const a = ringArea(r); if (Math.abs(a) < 0.05) continue; (a > 0 ? outers : holes).push({ r, a }); }   // skip specks under 0.05 mm²
   const groups = outers.map(o => ({ o: o.r, hs: [] }));
   for (const hl of holes) {
     let best = -1, ba = Infinity;
@@ -746,6 +771,22 @@ function addExtrusion(mesh, rings, ppm, hpx, z0, z1) {
       I.push(a, b, b + 1, a, b + 1, a + 1);
     }
   }
+}
+// Pivot cone lying along ±y: base Ø5 mm starting 1 mm inside the ring, tip 2 mm outside it.
+function addCone(mesh, cx, cy, dir, zc) {
+  const V = mesh.V, I = mesh.I, seg = 48, base = V.length / 3;
+  const yb = cy + dir * SPIN.coneBase, yt = cy + dir * SPIN.coneTip;
+  for (let k = 0; k < seg; k++) { const a = 2 * Math.PI * k / seg; V.push(cx + SPIN.coneR * Math.cos(a), yb, zc + SPIN.coneR * Math.sin(a)); }
+  V.push(cx, yb, zc, cx, yt, zc);
+  const cB = base + seg, tip = base + seg + 1, mid = [cx, (yb + yt) / 2, zc];
+  const add = (a, b, c) => {
+    const ax = V[3 * a], ay = V[3 * a + 1], az = V[3 * a + 2];
+    const ux = V[3 * b] - ax, uy = V[3 * b + 1] - ay, uz = V[3 * b + 2] - az, vx = V[3 * c] - ax, vy = V[3 * c + 1] - ay, vz = V[3 * c + 2] - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const gx = (ax + V[3 * b] + V[3 * c]) / 3 - mid[0], gy = (ay + V[3 * b + 1] + V[3 * c + 1]) / 3 - mid[1], gz = (az + V[3 * b + 2] + V[3 * c + 2]) / 3 - mid[2];
+    if (nx * gx + ny * gy + nz * gz < 0) I.push(a, c, b); else I.push(a, b, c);   // face outwards
+  };
+  for (let k = 0; k < seg; k++) { const a = base + k, b = base + (k + 1) % seg; add(a, b, tip); add(a, cB, b); }
 }
 function meshToSTL(mesh) {
   const V = mesh.V, I = mesh.I, nt = I.length / 3, buf = new ArrayBuffer(84 + nt * 50), dv = new DataView(buf);
@@ -926,7 +967,7 @@ const EXAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140">
 const st = {
   src: null, name: 'example', isExample: true,
   geom: null, B0: null, B: null, an: null, res: null,
-  view: 'check', mode: 'auto', use: 'raise', exp: 'cutter', tool: 'brush', zoom: 1, inside: null,
+  view: 'check', mode: 'auto', use: 'spin', exp: 'cutter', tool: 'brush', zoom: 1, inside: null,
   strokes: [], pending: 0, running: false, err: ''
 };
 
@@ -943,6 +984,10 @@ function params() {
     invert: $('invert').checked,
     taper: num('taper', 0, 100, 50),
     tipMm: num('tipMm', 0, 5, 1),
+    overlapMm: num('overlapMm', -2, 1.5, 0.5),
+    sizePct: num('sizePct', 40, 120, 100),
+    moveX: num('moveX', -15, 15, 0),
+    moveY: num('moveY', -15, 15, 0),
     heightMm: num('heightMm', 0.6, 50, 6),
     tabsOn: $('tabsOn').checked,
     tabMm: num('tabMm', 0.4, 20, 2),
@@ -1032,6 +1077,7 @@ async function stageRender(p) {
   const sx = src.sw / pw, sy = src.sh / ph;
   const cx = src.ox + (x0 - 0.5) * sx, cy = src.oy + (y0 - 0.5) * sy;
   const cw = (x1 - x0 + 2) * sx, ch = (y1 - y0 + 2) * sy;
+  if (st.use === 'spin') return stageRenderSpinner(p, PB, pw, ph, sx, sy, cw, ch);
   const hMm = p.widthMm * ch / cw;
   const circ = st.use === 'cut' && p.plateOn;
   const D = circ ? p.plateMm : 0;
@@ -1068,12 +1114,83 @@ async function stageRender(p) {
   for (const c of [$('viewCv'), $('maskCv')]) { c.width = GW; c.height = GH; }
   layoutPaper();
 }
+// Spinner template: fixed ring + two pivot cones. The design is scaled to the largest size
+// whose smallest enclosing circle fits the ring opening plus a small overlap into the ring wall,
+// so it is attached the way the dino's feet are. Size and position can be nudged.
+const SPIN = { od: 36, id: 33, coneR: 2.5, coneBase: 17, coneTip: 20 };
+async function stageRenderSpinner(p, PB, pw, ph, sx, sy, cw, ch) {
+  const src = st.src;
+  // boundary pixels → convex hull → minimum enclosing circle (source units)
+  const pts = [];
+  for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
+    const i = y * pw + x; if (!PB[i]) continue;
+    if (!PB[i - 1] || !PB[i + 1] || !PB[i - pw] || !PB[i + pw])
+      for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) pts.push([src.ox + (x + ox) * sx, src.oy + (y + oy) * sy]);
+  }
+  const c = minCircle(convexHull(pts));
+  let pxPerMm = 12 / p.minMm;
+  const rPx = (p.minMm / 2) * pxPerMm, P = Math.ceil(rPx) + 4;
+  const fitR = (SPIN.id / 2 + p.overlapMm) * (p.sizePct / 100);       // mm
+  const s = fitR * pxPerMm / c.r;                                      // px per source unit
+  const half = Math.ceil((SPIN.coneTip + 1) * pxPerMm) + P;
+  const GW = 2 * half, GH = 2 * half;
+  const rx = c.x - p.moveX * pxPerMm / s - (GW / 2) / s, ry = c.y + p.moveY * pxPerMm / s - (GH / 2) / s;
+  const cv = await renderRegion(src, rx, ry, GW / s, GH / s, GW, GH, p.invert);
+  st.B0 = toBinary(cv, p.thr, p.invert);
+  const rOut = SPIN.od / 2 * pxPerMm, rIn = SPIN.id / 2 * pxPerMm, cxp = GW / 2, cyp = GH / 2;
+  for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+    const dx = x + 0.5 - cxp, dy = y + 0.5 - cyp;
+    if (dx * dx + dy * dy > rOut * rOut) st.B0[y * GW + x] = 0;       // nothing outside the ring
+  }
+  st.inside = null;
+  st.geom = { w: GW, h: GH, s, rx, ry, pxPerMm, rPx, hMm: SPIN.od, reduced: false, circle: null,
+    spin: { cx: cxp, cy: cyp, rIn, rOut, designMm: 2 * fitR } };
+  for (const cvs of [$('viewCv'), $('maskCv')]) { cvs.width = GW; cvs.height = GH; }
+  layoutPaper();
+}
+function convexHull(P) {
+  P = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = P.length - 1; i >= 0; i--) { const q = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function minCircle(P) {
+  P = P.slice(); for (let i = P.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [P[i], P[j]] = [P[j], P[i]]; }
+  const inC = (c, q) => c && Math.hypot(q[0] - c.x, q[1] - c.y) <= c.r * (1 + 1e-9) + 1e-9;
+  const two = (a, b) => ({ x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, r: Math.hypot(a[0] - b[0], a[1] - b[1]) / 2 });
+  const three = (a, b, q) => {
+    const bx = b[0] - a[0], by = b[1] - a[1], cx = q[0] - a[0], cy = q[1] - a[1], d = 2 * (bx * cy - by * cx);
+    if (Math.abs(d) < 1e-12) { const cs = [two(a, b), two(a, q), two(b, q)]; return cs.sort((u, v) => v.r - u.r)[0]; }
+    const ux = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d, uy = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d;
+    return { x: a[0] + ux, y: a[1] + uy, r: Math.hypot(ux, uy) };
+  };
+  let c = null;
+  for (let i = 0; i < P.length; i++) if (!inC(c, P[i])) {
+    c = { x: P[i][0], y: P[i][1], r: 0 };
+    for (let j = 0; j < i; j++) if (!inC(c, P[j])) {
+      c = two(P[i], P[j]);
+      for (let k = 0; k < j; k++) if (!inC(c, P[k])) c = three(P[i], P[j], P[k]);
+    }
+  }
+  return c;
+}
 function stageAnalyse(p) {
   const g = st.geom;
   const B = st.B0.slice();
   const a = Math.round((p.speckMm * g.pxPerMm) ** 2);
   removeSmall(B, g.w, g.h, a, 1, true);
   removeSmall(B, g.w, g.h, a, 0, false);
+  st.contacts = 0;
+  if (st.use === 'spin') {
+    const sp = g.spin, band = new Uint8Array(B.length);
+    for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
+      const i = y * g.w + x, dx = x + 0.5 - sp.cx, dy = y + 0.5 - sp.cy, r2 = dx * dx + dy * dy;
+      if (r2 >= sp.rIn * sp.rIn && r2 <= sp.rOut * sp.rOut) { if (B[i]) band[i] = 1; B[i] = 1; }
+    }
+    st.contacts = labelComps(band, g.w, g.h).n;   // places where the design reaches into the ring
+  }
   st.B = B;
   // Cutting-tool mode: the leftover material (white) is what must stay printable.
   // The white margin runs off the grid edge, so it counts as open material, not a thin strip.
@@ -1127,7 +1244,7 @@ function stageFinal(p) {
   }
   res.bbox = bboxOf(res.F, g.w, g.h);
   // what gets printed in 3D, and tabs for any floating pieces in it
-  res.solid = st.use === 'raise' ? res.F : (res.material || null);
+  res.solid = st.use !== 'cut' ? res.F : (res.material || null);
   res.tabs = null;
   if (res.solid && p.tabsOn) res.tabs = makeTabs(res.solid, g.w, g.h, g.pxPerMm, { searchMm: 5, widthMm: p.tabWMm, tolMm: 0.4 });
   else if (res.solid) { const L = labelComps(res.solid, g.w, g.h); res.tabs = { T: null, shell: null, islands: Math.max(0, L.n - 1), linked: 0, unlinked: Math.max(0, L.n - 1), off: true }; }
@@ -1184,6 +1301,17 @@ function draw() {
     else px[i] = res.F[i] ? I : P;
   }
   ctx.putImageData(img, 0, 0);
+  if (g.spin) {   // pivot cones, seen from above
+    const k = g.pxPerMm, sp = g.spin;
+    ctx.fillStyle = 'rgb(' + COLORS.ink.join(',') + ')';
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sp.cx - SPIN.coneR * k, sp.cy + dir * SPIN.coneBase * k);
+      ctx.lineTo(sp.cx + SPIN.coneR * k, sp.cy + dir * SPIN.coneBase * k);
+      ctx.lineTo(sp.cx, sp.cy + dir * SPIN.coneTip * k);
+      ctx.closePath(); ctx.fill();
+    }
+  }
 }
 function updateLegend() {
   const L = $('legend');
@@ -1208,7 +1336,10 @@ function updateChips() {
   const disc = exportingDisc();
   const eb = disc ? r.mbbox : r.bbox;
   const bw = eb ? (eb[2] - eb[0] + 1) / g.pxPerMm : 0;
-  let html = `<span class="chip">Artwork ${p.widthMm.toFixed(1)} × ${g.hMm.toFixed(1)} mm</span>`;
+  let html = g.spin ? `<span class="chip">Spinner Ø${SPIN.od} mm · design fits Ø${g.spin.designMm.toFixed(1)} mm</span>`
+    : `<span class="chip">Artwork ${p.widthMm.toFixed(1)} × ${g.hMm.toFixed(1)} mm</span>`;
+  if (g.spin) html += st.contacts > 0 ? `<span class="chip good">Touches the ring in ${st.contacts} place${st.contacts === 1 ? '' : 's'}</span>`
+    : `<span class="chip warn">Design doesn't touch the ring${p.tabsOn ? ': held on by tabs' : ''}</span>`;
   if (g.circle) html += `<span class="chip">Circle Ø ${g.circle.dMm} mm</span>`;
   const tb = r.tabs;
   if (tb && tb.islands > 0) {
@@ -1227,16 +1358,17 @@ function updateChips() {
   }
   if (g.reduced) html += `<span class="chip warn">Large design: preview resolution reduced</span>`;
   C.innerHTML = html;
-  $('heightHint').textContent = `Height will be ${g.hMm.toFixed(1)} mm. Measured on the black artwork, not the canvas.`;
+  if (!g.spin) $('heightHint').textContent = `Height will be ${g.hMm.toFixed(1)} mm. Measured on the black artwork, not the canvas.`;
   $('tcNote').innerHTML = `In Tinkercad: Import the SVG, then set the width to <b id="tcW">${bw.toFixed(1)}</b> mm` +
-    (disc ? '. It is the finished disc, ready to print.'
+    (g.spin ? '. The SVG has the ring and design only; the pivot cones are in the STL/3MF.'
+      : disc ? '. It is the finished disc, ready to print.'
       : st.use === 'cut' ? ` and make it a Hole.${g.circle ? ` Centre it on your Ø ${g.circle.dMm} mm cylinder with Align.` : ''}` : '.');
   $('exportSeg').hidden = !(st.use === 'cut' && g.circle);
   setExport(!!eb);
   const can3d = !!(r.solid && bboxOf(r.solid, g.w, g.h));
   $('dlStl').disabled = $('dl3mf').disabled = !can3d;
   $('note3d').textContent = can3d
-    ? (st.use === 'cut' ? 'Exports the finished disc with the design cut out.' : 'Exports the black shapes as a solid, ready to slice.')
+    ? (st.use === 'spin' ? 'Exports the whole spinner: ring, pivot cones and design, with tabs.' : st.use === 'cut' ? 'Exports the finished disc with the design cut out.' : 'Exports the black shapes as a solid, ready to slice.')
     : 'In cutting-tool mode, tick "Cutting into a circle" to export the finished disc. A cutter on its own is only useful in Tinkercad.';
 }
 function exportingDisc() { return st.use === 'cut' && !!st.inside && st.exp === 'disc' && !!(st.res && st.res.material); }
@@ -1330,10 +1462,14 @@ function setMode(m) {
 }
 function setUse(u) {
   st.use = u;
-  setPressed(['useRaise', 'useCut'], u === 'raise' ? 'useRaise' : 'useCut');
-  $('useNote').textContent = u === 'raise'
-    ? 'Checks the black lines themselves.'
-    : 'The SVG will cut into a solid. Checks the material left between the black shapes, and trims the cutter where that material is too thin.';
+  setPressed(['useSpin', 'useRaise', 'useCut'], { spin: 'useSpin', raise: 'useRaise', cut: 'useCut' }[u]);
+  $('useNote').textContent = {
+    spin: 'The design goes inside the Ø36 mm spinner ring with its two pivot cones.',
+    raise: 'Checks the black lines themselves.',
+    cut: 'The SVG will cut into a solid. Checks the material left between the black shapes, and trims the cutter where that material is too thin.'
+  }[u];
+  $('spinFields').style.display = u === 'spin' ? 'flex' : 'none';
+  $('widthField').hidden = u === 'spin';
   $('modeAuto').textContent = u === 'raise' ? 'All thin lines' : 'All thin gaps';
   $('plateBox').hidden = u !== 'cut';
   schedule(1);
@@ -1347,7 +1483,10 @@ function setExp(e) {
 }
 $('expCutter').onclick = () => setExp('cutter');
 $('expDisc').onclick = () => setExp('disc');
+$('useSpin').onclick = () => setUse('spin');
 $('useRaise').onclick = () => setUse('raise');
+for (const id of ['overlapMm', 'moveX', 'moveY']) $(id).addEventListener('input', () => debounce('r', () => schedule(1), 400));
+$('sizePct').addEventListener('input', () => { $('sizeOut').textContent = $('sizePct').value + '%'; debounce('r', () => schedule(1), 300); });
 $('useCut').onclick = () => setUse('cut');
 $('modeAuto').onclick = () => setMode('auto');
 $('modePaint').onclick = () => setMode('paint');
@@ -1457,6 +1596,7 @@ function buildMesh() {
     const t = Math.min(p.tabMm, H), z0 = (H - t) / 2;
     addExtrusion(mesh, traceRings(r.tabs.shell, g.w, g.h, 0.5), g.pxPerMm, g.h, z0, z0 + t);
   }
+  if (g.spin) for (const dir of [1, -1]) addCone(mesh, g.spin.cx / g.pxPerMm, (g.h - g.spin.cy) / g.pxPerMm, dir, H / 2);
   // put the model's corner at the origin
   let mx = Infinity, my = Infinity;
   for (let i = 0; i < mesh.V.length; i += 3) { if (mesh.V[i] < mx) mx = mesh.V[i]; if (mesh.V[i + 1] < my) my = mesh.V[i + 1]; }
@@ -1491,7 +1631,7 @@ async function export3d(kind) {
   await new Promise(r => setTimeout(r, 30));
   try {
     const mesh = buildMesh();
-    const base = `${st.name || 'design'}${st.use === 'cut' ? '-disc' : ''}`;
+    const base = `${st.name || 'design'}${st.use === 'cut' ? '-disc' : st.use === 'spin' ? '-spinner' : ''}`;
     const data = kind === 'stl' ? meshToSTL(mesh) : meshTo3MF(mesh);
     const msg = await saveBinary(`${base}.${kind}`, data, kind === 'stl' ? 'model/stl' : 'model/3mf');
     say3d(`${msg} ${(mesh.I.length / 3).toLocaleString()} triangles.`);
