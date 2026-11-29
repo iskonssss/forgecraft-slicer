@@ -121,8 +121,11 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .stage.zoomed { place-items: start; }
 .paper { position: relative; background: #fff; box-shadow: 0 2px 6px rgba(26,58,42,.12), 0 12px 32px rgba(26,58,42,.10); border-radius: 4px; touch-action: none; }
 .paper canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
-#maskCv { opacity: 0.32; display: none; }
-.paper.painting #maskCv { display: block; cursor: none; }
+#maskCv { opacity: 0.32; display: none; pointer-events: none; }
+#noTabCv { opacity: 0.38; pointer-events: none; }
+.paper.fixmask #maskCv { display: block; }
+.paper.painting { cursor: none; }
+.ring.notab { border-color: var(--bad); }
 .ring { position: absolute; border: 2px solid var(--mask); border-radius: 50%; pointer-events: none; display: none; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px #fff; }
 .ring.erase { border-style: dashed; border-color: var(--bad); }
 .busy { position: absolute; inset: 0; display: none; place-items: center; background: rgba(245,240,232,.55); z-index: 5; }
@@ -156,6 +159,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
       <span class="sub">PNG, JPG or SVG. Click to choose a file, or paste a screenshot with Ctrl+V / ⌘V. No picsvg step needed.</span>
     </div>
     <input type="file" id="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" hidden>
+    <button class="btn" id="pasteBtn">Paste image from clipboard</button>
     <div class="filename" id="fname"></div>
   </section>
 
@@ -268,6 +272,16 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
         <label for="tabWMm">Tab width (at least)</label>
         <span class="num"><input id="tabWMm" type="number" min="0.8" max="10" step="0.2" value="2" inputmode="decimal"><span>mm</span></span>
       </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="row">
+          <button class="btn" id="noTabBtn" aria-pressed="false">Paint no-tab areas</button>
+          <button class="btn" id="noTabErase" aria-pressed="false">Eraser</button>
+          <button class="btn" id="noTabUndo">Undo</button>
+          <button class="btn" id="noTabClear">Clear</button>
+        </div>
+        <div class="rangeRow"><input id="noTabBrush" type="range" min="0.5" max="10" step="0.5" value="2" aria-label="No-tab brush size"><output id="noTabBrushOut" for="noTabBrush">2 mm</output></div>
+        <p class="note">Paint in red where tabs aren't allowed. The piece is joined somewhere else if it can be; if not, the chips say so.</p>
+      </div>
     </div>
     <div class="row">
       <button class="btn primary" id="dlStl" style="flex:1">Download STL</button>
@@ -308,6 +322,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     <div class="paper" id="paper">
       <canvas id="viewCv"></canvas>
       <canvas id="maskCv"></canvas>
+      <canvas id="noTabCv"></canvas>
       <div class="ring" id="ring"></div>
     </div>
     <div class="busy" id="busy"><span>Working…</span></div>
@@ -635,7 +650,7 @@ function makeTabs(F, w, h, ppm, opt) {
   for (let c = 2; c <= n; c++) if (size[c] > size[main]) main = c;
   const conn = new Uint8Array(n + 1); conn[main] = 1;
   const search = Math.round(opt.searchMm * ppm), half = opt.widthMm * ppm / 2, tol = opt.tolMm * ppm;
-  const T = new Uint8Array(w * h);
+  const T = new Uint8Array(w * h), ex = opt.excl;   // ex: painted no-tab areas
   const evalIsland = c => {
     const x0 = Math.max(0, bb[c][0] - search), y0 = Math.max(0, bb[c][1] - search);
     const x1 = Math.min(w - 1, bb[c][2] + search), y1 = Math.min(h - 1, bb[c][3] + search);
@@ -650,7 +665,8 @@ function makeTabs(F, w, h, ppm, opt) {
     let best = INF, bq = -1;
     for (let i = 0; i < ww * wh; i++) {
       const gx = i % ww, gy = (i - gx) / ww;
-      if (lab[(gy + y0) * w + gx + x0]) continue;
+      const gi0 = (gy + y0) * w + gx + x0;
+      if (lab[gi0] || (ex && ex[gi0])) continue;
       const a = Math.sqrt(dI[i]); if (a > search) continue;
       const s = a + Math.sqrt(dO[i]);
       if (s < best) { best = s; bq = i; }
@@ -664,8 +680,8 @@ function makeTabs(F, w, h, ppm, opt) {
     const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
     for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
       let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = Math.max(0, Math.min(1, t));
-      const ex = ax + t * dx - x, ey = ay + t * dy - y;
-      if (ex * ex + ey * ey <= r * r) { const gi = y * w + x; if (lab[gi] || (clip && clip(x, y))) T[gi] = 1; }
+      const qx = ax + t * dx - x, qy = ay + t * dy - y;
+      if (qx * qx + qy * qy <= r * r) { const gi = y * w + x; if (!(ex && ex[gi]) && (lab[gi] || (clip && clip(x, y)))) T[gi] = 1; }
     }
   };
   for (let round = 0; round < n; round++) {
@@ -678,7 +694,7 @@ function makeTabs(F, w, h, ppm, opt) {
       const { x0, y0, ww, wh, fI, fO, dI, dO, best, bq } = e;
       for (let i = 0; i < ww * wh; i++) {
         const gx = i % ww, gy = (i - gx) / ww, gi = (gy + y0) * w + gx + x0;
-        if (lab[gi]) continue;
+        if (lab[gi] || (ex && ex[gi])) continue;
         // only the gap itself: no further from either side than the gap is wide
         const a = Math.sqrt(dI[i]), o = Math.sqrt(dO[i]);
         if (a <= best && o <= best + 1.5 && a + o <= best + tol) T[gi] = 1;
@@ -968,7 +984,7 @@ const st = {
   src: null, name: 'example', isExample: true,
   geom: null, B0: null, B: null, an: null, res: null,
   view: 'check', mode: 'auto', use: 'spin', exp: 'cutter', tool: 'brush', zoom: 1, inside: null,
-  strokes: [], pending: 0, running: false, err: ''
+  strokes: [], noTab: [], noTabOn: false, noTabErase: false, paint: null, pending: 0, running: false, err: ''
 };
 
 function num(id, lo, hi, dflt) {
@@ -1111,7 +1127,7 @@ async function stageRender(p) {
     }
   }
   st.geom = { w: GW, h: GH, s, rx, ry, pxPerMm, rPx, hMm, reduced, circle };
-  for (const c of [$('viewCv'), $('maskCv')]) { c.width = GW; c.height = GH; }
+  for (const c of [$('viewCv'), $('maskCv'), $('noTabCv')]) { c.width = GW; c.height = GH; }
   layoutPaper();
 }
 // Spinner template: fixed ring + two pivot cones. The design is scaled to the largest size
@@ -1145,7 +1161,7 @@ async function stageRenderSpinner(p, PB, pw, ph, sx, sy, cw, ch) {
   st.inside = null;
   st.geom = { w: GW, h: GH, s, rx, ry, pxPerMm, rPx, hMm: SPIN.od, reduced: false, circle: null,
     spin: { cx: cxp, cy: cyp, rIn, rOut, designMm: 2 * fitR } };
-  for (const cvs of [$('viewCv'), $('maskCv')]) { cvs.width = GW; cvs.height = GH; }
+  for (const cvs of [$('viewCv'), $('maskCv'), $('noTabCv')]) { cvs.width = GW; cvs.height = GH; }
   layoutPaper();
 }
 function convexHull(P) {
@@ -1218,8 +1234,8 @@ function stageAnalyse(p) {
   const reg = taper > 0 ? analyse(st.base, g.w, g.h, g.rPx / (1 - taper), tipPx) : st.an;
   st.skel = buildSkeleton(st.base, reg.keptT, reg.comp, reg.kept, st.an.dFg, g.w, g.h, g.rPx, taper);
 }
-function maskSelection() {
-  const g = st.geom, d = $('maskCv').getContext('2d').getImageData(0, 0, g.w, g.h).data;
+function maskSelection(cv) {
+  const g = st.geom, d = $(cv || 'maskCv').getContext('2d').getImageData(0, 0, g.w, g.h).data;
   const M = new Uint8Array(g.w * g.h);
   for (let i = 0, k = 3; i < M.length; i++, k += 4) M[i] = d[k] > 0 ? 1 : 0;
   return M;
@@ -1246,7 +1262,8 @@ function stageFinal(p) {
   // what gets printed in 3D, and tabs for any floating pieces in it
   res.solid = st.use !== 'cut' ? res.F : (res.material || null);
   res.tabs = null;
-  if (res.solid && p.tabsOn) res.tabs = makeTabs(res.solid, g.w, g.h, g.pxPerMm, { searchMm: 5, widthMm: p.tabWMm, tolMm: 0.4 });
+  if (res.solid && p.tabsOn) res.tabs = makeTabs(res.solid, g.w, g.h, g.pxPerMm,
+    { searchMm: 5, widthMm: p.tabWMm, tolMm: 0.4, excl: st.noTab.length ? maskSelection('noTabCv') : null });
   else if (res.solid) { const L = labelComps(res.solid, g.w, g.h); res.tabs = { T: null, shell: null, islands: Math.max(0, L.n - 1), linked: 0, unlinked: Math.max(0, L.n - 1), off: true }; }
   st.res = res;
 }
@@ -1346,7 +1363,7 @@ function updateChips() {
     if (tb.off) html += `<span class="chip warn">${tb.islands} floating piece${tb.islands === 1 ? '' : 's'}, no tabs</span>`;
     else {
       if (tb.linked) html += `<span class="chip good">${tb.linked} floating piece${tb.linked === 1 ? '' : 's'} joined with tabs</span>`;
-      if (tb.unlinked) html += `<span class="chip bad">${tb.unlinked} piece${tb.unlinked === 1 ? '' : 's'} too far away to tab (over 5 mm)</span>`;
+      if (tb.unlinked) html += `<span class="chip bad">${tb.unlinked} piece${tb.unlinked === 1 ? '' : 's'} not joined (${st.noTab.length ? 'no-tab area, or ' : ''}over 5 mm away): ${tb.unlinked === 1 ? 'it' : 'they'} will fall out</span>`;
     }
   }
   if (g.circle && st.pastEdge) html += `<span class="chip warn">Design reaches the rim: cutter trimmed to keep a ${p.minMm} mm edge</span>`;
@@ -1388,14 +1405,21 @@ function layoutPaper() {
 window.addEventListener('resize', layoutPaper);
 
 // ----- mask painting -----
+// Two masks: 'fix' (where to thicken, blue) and 'notab' (where tabs may not go, red).
+const MASKS = { fix: { cv: 'maskCv', color: '#2563EB', list: () => st.strokes }, notab: { cv: 'noTabCv', color: '#D23F31', list: () => st.noTab } };
+function maskCtx(t) {
+  const ctx = $(MASKS[t].cv).getContext('2d');
+  ctx.fillStyle = ctx.strokeStyle = MASKS[t].color; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  return ctx;
+}
 function drawMask() {
   const g = st.geom; if (!g) return;
-  const ctx = $('maskCv').getContext('2d');
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.clearRect(0, 0, g.w, g.h);
-  ctx.fillStyle = ctx.strokeStyle = '#2563EB';
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const s of st.strokes) paintStroke(ctx, s, 0);
+  for (const t of ['fix', 'notab']) {
+    const ctx = maskCtx(t);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, g.w, g.h);
+    for (const s of MASKS[t].list()) paintStroke(ctx, s, 0);
+  }
 }
 function paintStroke(ctx, s, from) {
   const g = st.geom, rp = s.rMm * g.pxPerMm;
@@ -1417,38 +1441,49 @@ function paintStroke(ctx, s, from) {
 }
 let curStroke = null;
 function evToSrc(e) {
-  const g = st.geom, r = $('maskCv').getBoundingClientRect();
+  const g = st.geom, r = $('paper').getBoundingClientRect();
   const gx = (e.clientX - r.left) * g.w / r.width, gy = (e.clientY - r.top) * g.h / r.height;
   return [g.rx + gx / g.s, g.ry + gy / g.s];
 }
 function moveRing(e) {
   const ring = $('ring'), g = st.geom; if (!g) return;
   const r = $('paper').getBoundingClientRect();
-  const dia = 2 * params().brushMm * g.pxPerMm * r.width / g.w;
+  if (!st.paint) { ring.style.display = 'none'; return; }
+  const rMm = st.paint === 'notab' ? num('noTabBrush', 0.5, 20, 2) : params().brushMm;
+  const dia = 2 * rMm * g.pxPerMm * r.width / g.w;
   ring.style.width = ring.style.height = dia + 'px';
   ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px';
   ring.style.display = 'block';
-  ring.classList.toggle('erase', st.tool === 'erase');
+  ring.classList.toggle('erase', st.paint === 'notab' ? st.noTabErase : st.tool === 'erase');
+  ring.classList.toggle('notab', st.paint === 'notab');
 }
-const mcv = $('maskCv');
-mcv.addEventListener('pointerdown', e => {
-  if (st.mode !== 'paint' || !st.geom) return;
-  e.preventDefault(); mcv.setPointerCapture(e.pointerId);
-  curStroke = { erase: st.tool === 'erase', rMm: params().brushMm, pts: [evToSrc(e)] };
-  st.strokes.push(curStroke);
-  const ctx = mcv.getContext('2d'); ctx.fillStyle = ctx.strokeStyle = '#2563EB'; ctx.lineCap = ctx.lineJoin = 'round';
-  paintStroke(ctx, curStroke, 0);
+const paperEl = $('paper');
+let curTarget = null;
+paperEl.addEventListener('pointerdown', e => {
+  if (!st.paint || !st.geom) return;
+  e.preventDefault(); paperEl.setPointerCapture(e.pointerId);
+  curTarget = st.paint;
+  curStroke = curTarget === 'notab'
+    ? { erase: st.noTabErase, rMm: num('noTabBrush', 0.5, 20, 2), pts: [evToSrc(e)] }
+    : { erase: st.tool === 'erase', rMm: params().brushMm, pts: [evToSrc(e)] };
+  MASKS[curTarget].list().push(curStroke);
+  paintStroke(maskCtx(curTarget), curStroke, 0);
 });
-mcv.addEventListener('pointermove', e => {
+paperEl.addEventListener('pointermove', e => {
   moveRing(e);
   if (!curStroke) return;
   curStroke.pts.push(evToSrc(e));
-  paintStroke(mcv.getContext('2d'), curStroke, curStroke.pts.length - 1);
+  paintStroke(maskCtx(curTarget), curStroke, curStroke.pts.length - 1);
 });
 const endStroke = () => { if (curStroke) { curStroke = null; schedule(3); } };
-mcv.addEventListener('pointerup', endStroke);
-mcv.addEventListener('pointercancel', endStroke);
-mcv.addEventListener('pointerleave', () => { $('ring').style.display = 'none'; });
+paperEl.addEventListener('pointerup', endStroke);
+paperEl.addEventListener('pointercancel', endStroke);
+paperEl.addEventListener('pointerleave', () => { $('ring').style.display = 'none'; });
+function updatePaint() {
+  st.paint = st.noTabOn ? 'notab' : (st.mode === 'paint' ? 'fix' : null);
+  paperEl.classList.toggle('painting', !!st.paint);
+  paperEl.classList.toggle('fixmask', st.mode === 'paint');
+}
 
 // ----- UI wiring -----
 function setPressed(ids, on) { for (const id of ids) $(id).setAttribute('aria-pressed', String(id === on)); }
@@ -1456,7 +1491,8 @@ function setMode(m) {
   st.mode = m;
   setPressed(['modeAuto', 'modePaint'], m === 'auto' ? 'modeAuto' : 'modePaint');
   $('paintTools').classList.toggle('on', m === 'paint');
-  $('paper').classList.toggle('painting', m === 'paint');
+  if (m === 'paint') { st.noTabOn = false; setPressed(['noTabBtn'], ''); }
+  updatePaint();
   if (m === 'paint' && st.view === 'final') setView('check');
   schedule(3);
 }
@@ -1492,6 +1528,16 @@ $('modeAuto').onclick = () => setMode('auto');
 $('modePaint').onclick = () => setMode('paint');
 $('toolBrush').onclick = () => { st.tool = 'brush'; setPressed(['toolBrush', 'toolErase'], 'toolBrush'); };
 $('toolErase').onclick = () => { st.tool = 'erase'; setPressed(['toolBrush', 'toolErase'], 'toolErase'); };
+$('noTabBtn').onclick = () => {
+  st.noTabOn = !st.noTabOn;
+  $('noTabBtn').setAttribute('aria-pressed', String(st.noTabOn));
+  if (st.noTabOn && st.view === 'check') setView('final');   // tabs show in Fixed and Final
+  updatePaint();
+};
+$('noTabErase').onclick = () => { st.noTabErase = !st.noTabErase; $('noTabErase').setAttribute('aria-pressed', String(st.noTabErase)); };
+$('noTabUndo').onclick = () => { if (st.noTab.length) { st.noTab.pop(); drawMask(); schedule(3); } };
+$('noTabClear').onclick = () => { st.noTab = []; drawMask(); schedule(3); };
+$('noTabBrush').addEventListener('input', () => { $('noTabBrushOut').textContent = $('noTabBrush').value + ' mm'; });
 $('undo').onclick = () => { if (st.strokes.length) { st.strokes.pop(); drawMask(); schedule(3); } };
 $('clearMask').onclick = () => { st.strokes = []; drawMask(); schedule(3); };
 
@@ -1527,7 +1573,7 @@ async function openFile(file) {
     if (st.src && st.src.url) URL.revokeObjectURL(st.src.url);
     st.src = isSvg ? await srcFromSvgText(await file.text()) : await srcFromBlob(file);
     st.name = (file.name || 'pasted-image').replace(/\.[^.]+$/, '');
-    st.isExample = false; st.strokes = [];
+    st.isExample = false; st.strokes = []; st.noTab = [];
     showName();
     setView('check');
     schedule(1);
@@ -1543,15 +1589,42 @@ $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(t => document.addEventListener(t, e => { e.preventDefault(); if (t === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); }));
 document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) openFile(f); });
+function pastedName(type) { return 'pasted-image.' + ((type.split('/')[1] || 'png').replace('svg+xml', 'svg').replace('jpeg', 'jpg')); }
+function fromDataUrl(url) {
+  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(url); if (!m) return null;
+  const bin = m[2] ? atob(m[3]) : decodeURIComponent(m[3]), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new File([u8], pastedName(m[1]), { type: m[1] });
+}
+// Ctrl+V / ⌘V anywhere on the page: a copied image, an image copied from a web page as HTML, or SVG code.
 document.addEventListener('paste', e => {
-  const items = e.clipboardData ? [...e.clipboardData.items] : [];
-  const it = items.find(i => i.kind === 'file' && /^image\//.test(i.type));
-  if (it) { e.preventDefault(); openFile(it.getAsFile()); return; }
-  const txt = e.clipboardData && e.clipboardData.getData('text/plain');
-  if (txt && /<svg[\s>]/i.test(txt) && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
-    e.preventDefault(); openFile(new File([txt], 'pasted.svg', { type: 'image/svg+xml' }));
-  }
+  const cd = e.clipboardData; if (!cd) return;
+  const inField = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  const it = [...cd.items].find(i => i.kind === 'file' && /^image\//.test(i.type));
+  if (it) { e.preventDefault(); const f = it.getAsFile(); openFile(new File([f], pastedName(f.type), { type: f.type })); return; }
+  if (inField) return;
+  const html = cd.getData('text/html'), m = html && /<img[^>]+src=["'](data:image\/[^"']+)["']/i.exec(html);
+  if (m) { const f = fromDataUrl(m[1]); if (f) { e.preventDefault(); openFile(f); return; } }
+  const txt = cd.getData('text/plain');
+  if (txt && /<svg[\s>]/i.test(txt)) { e.preventDefault(); openFile(new File([txt], 'pasted.svg', { type: 'image/svg+xml' })); return; }
+  if (html && /<img/i.test(html)) say0('That copied picture is only a web link, which the browser won\'t let this page read. Right-click the picture and choose "Copy image", then paste again.');
 });
+function say0(msg) { $('fname').innerHTML = `<span style="color:var(--bad)">${esc(msg)}</span>`; }
+// The button reads the clipboard directly where the browser allows it; otherwise it explains Ctrl+V.
+$('pasteBtn').onclick = async () => {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform), key = mac ? '⌘V' : 'Ctrl+V';
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('no api');
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const type = item.types.find(t => /^image\//.test(t));
+      if (type) { const blob = await item.getType(type); openFile(new File([blob], pastedName(type), { type })); return; }
+    }
+    say0(`There's no picture on the clipboard. Copy an image first (right-click it → Copy image), then press this again or ${key}.`);
+  } catch (err) {
+    say0(`This browser blocks the paste button here. Press ${key} instead: it works anywhere on this page.`);
+  }
+};
 
 // ----- export -----
 function makeSvg() {
