@@ -117,6 +117,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .editbar .edsize output { font-family: var(--f-num); font-size: 12.5px; white-space: nowrap; }
 .editbar .note { flex: 1 1 200px; }
 .editbar .btn[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); color: #fff; }
+.editbar #edFill[aria-pressed="true"] { background: var(--forest); border-color: var(--forest); }
 .nudge { display: grid; grid-template-columns: repeat(3, 38px); gap: 4px; }
 .nudge .btn { padding: 6px 0; font-size: 15px; }
 .chips { display: flex; gap: 8px; padding: 10px 16px 0; flex-wrap: wrap; }
@@ -322,6 +323,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     <span class="edlabel">Edit the picture</span>
     <button class="btn" id="edObj" aria-pressed="false">Erase object</button>
     <button class="btn" id="edBrush" aria-pressed="false">Erase brush</button>
+    <button class="btn" id="edFill" aria-pressed="false">Bucket fill</button>
     <span class="edsize"><input id="edSize" type="range" min="0.5" max="10" step="0.5" value="2" aria-label="Eraser size"><output id="edSizeOut" for="edSize">2 mm</output></span>
     <button class="btn" id="edUndo">Undo</button>
     <button class="btn" id="edReset">Reset</button>
@@ -1255,6 +1257,21 @@ function applyEdits(B, g) {
     if (op.type === 'erase') {
       if (!ctx) { cv = document.createElement('canvas'); cv.width = w; cv.height = h; ctx = cv.getContext('2d'); ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.lineCap = ctx.lineJoin = 'round'; }
       paintStroke(ctx, op, 0, g);
+    } else if (op.type === 'fill') {
+      // fill a closed white area black; an area that reaches the edge is open background, so refuse it
+      flush();
+      const gx = Math.round((op.pt[0] - g.rx) * g.s), gy = Math.round((op.pt[1] - g.ry) * g.s);
+      if (gx < 0 || gy < 0 || gx >= w || gy >= h || B[gy * w + gx]) { op.failed = 'black'; continue; }
+      const seen = new Uint8Array(w * h), list = [gy * w + gx]; seen[list[0]] = 1;
+      let open = false;
+      for (let k = 0; k < list.length; k++) {
+        const q = list[k], x = q % w, y = (q - x) / w;
+        if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { open = true; break; }
+        for (const r of [q - 1, q + 1, q - w, q + w]) if (!B[r] && !seen[r]) { seen[r] = 1; list.push(r); }
+      }
+      if (open) { op.failed = 'open'; continue; }
+      op.failed = false;
+      for (const q of list) B[q] = 1;
     } else if (op.type === 'obj') {
       flush();
       const gx = Math.round((op.pt[0] - g.rx) * g.s), gy = Math.round((op.pt[1] - g.ry) * g.s);
@@ -1369,7 +1386,17 @@ async function run() {
     try {
       if (!st.src) break;
       if (level <= 1) { await stageRender(p); drawMask(); }
-      if (level <= 2) stageAnalyse(p);
+      if (level <= 2) {
+        stageAnalyse(p);
+        const bad = st.edits.filter(o => o.type === 'fill' && o.failed);
+        if (bad.length) {
+          st.edits = st.edits.filter(o => !(o.type === 'fill' && o.failed));
+          $('edNote').textContent = bad[bad.length - 1].failed === 'open'
+            ? 'That area is open to the background, so filling it would fill everything. Click inside a closed shape (like an eye or a gap inside an outline).'
+            : 'That spot is already black. Click inside a white area to fill it.';
+          await stageRender(p); drawMask(); stageAnalyse(p);   // rebuild without the refused fill
+        }
+      }
       if (level <= 3) stageFinal(p);
       st.err = '';
     } catch (e) {
@@ -1538,7 +1565,7 @@ function evToSrc(e) {
 function moveRing(e) {
   const ring = $('ring'), g = st.geom; if (!g) return;
   const r = $('paper').getBoundingClientRect();
-  if (!st.paint || (st.paint === 'edit' && st.editTool === 'obj')) { ring.style.display = 'none'; return; }
+  if (!st.paint || (st.paint === 'edit' && st.editTool !== 'brush')) { ring.style.display = 'none'; return; }
   const rMm = st.paint === 'notab' ? num('noTabBrush', 0.5, 20, 2) : st.paint === 'edit' ? num('edSize', 0.5, 20, 2) : params().brushMm;
   const dia = 2 * rMm * g.pxPerMm * r.width / g.w;
   ring.style.width = ring.style.height = dia + 'px';
@@ -1555,6 +1582,7 @@ paperEl.addEventListener('pointerdown', e => {
   if (st.paint === 'edit') {
     const srcPerMm = st.geom.pxPerMm / st.geom.s;
     if (st.editTool === 'obj') { st.edits.push({ type: 'obj', pt: evToSrc(e), rSrc: 1.0 * srcPerMm }); schedule(1); return; }
+    if (st.editTool === 'fill') { st.edits.push({ type: 'fill', pt: evToSrc(e) }); schedule(1); return; }
     paperEl.setPointerCapture(e.pointerId);
     curTarget = 'edit';
     curStroke = { type: 'erase', erase: false, rSrc: num('edSize', 0.5, 20, 2) * srcPerMm, pts: [evToSrc(e)] };
@@ -1584,8 +1612,8 @@ paperEl.addEventListener('pointercancel', endStroke);
 paperEl.addEventListener('pointerleave', () => { $('ring').style.display = 'none'; });
 function updatePaint() {
   st.paint = st.editTool ? 'edit' : st.noTabOn ? 'notab' : (st.mode === 'paint' ? 'fix' : null);
-  paperEl.classList.toggle('painting', !!st.paint && !(st.paint === 'edit' && st.editTool === 'obj'));
-  paperEl.classList.toggle('objpick', st.paint === 'edit' && st.editTool === 'obj');
+  paperEl.classList.toggle('painting', !!st.paint && !(st.paint === 'edit' && st.editTool !== 'brush'));
+  paperEl.classList.toggle('objpick', st.paint === 'edit' && st.editTool !== 'brush');
   paperEl.classList.toggle('fixmask', st.mode === 'paint');
 }
 
@@ -1641,20 +1669,23 @@ function setEditTool(t) {
   st.editTool = st.editTool === t ? null : t;
   $('edObj').setAttribute('aria-pressed', String(st.editTool === 'obj'));
   $('edBrush').setAttribute('aria-pressed', String(st.editTool === 'brush'));
+  $('edFill').setAttribute('aria-pressed', String(st.editTool === 'fill'));
   if (st.editTool) { st.noTabOn = false; $('noTabBtn').setAttribute('aria-pressed', 'false'); }
   $('edNote').textContent = st.editTool === 'obj' ? 'Click any shape to delete it. Click the button again when you are done.'
     : st.editTool === 'brush' ? 'Brush over the parts to remove. Click the button again when you are done.'
+    : st.editTool === 'fill' ? 'Click inside a closed white area to fill it black. Click the button again when you are done.'
     : 'Remove stray bits of the screenshot before it\'s thickened.';
   updatePaint(); draw();
 }
 $('edObj').onclick = () => setEditTool('obj');
 $('edBrush').onclick = () => setEditTool('brush');
+$('edFill').onclick = () => setEditTool('fill');
 $('edUndo').onclick = () => { if (st.edits.length) { st.edits.pop(); schedule(1); } };
 $('edReset').onclick = () => { if (st.edits.length) { st.edits = []; schedule(1); } };
 $('edSize').addEventListener('input', () => { $('edSizeOut').textContent = $('edSize').value + ' mm'; });
 $('noTabBtn').onclick = () => {
   st.noTabOn = !st.noTabOn;
-  if (st.noTabOn && st.editTool) { st.editTool = null; $('edObj').setAttribute('aria-pressed', 'false'); $('edBrush').setAttribute('aria-pressed', 'false'); }
+  if (st.noTabOn && st.editTool) { st.editTool = null; for (const id of ['edObj', 'edBrush', 'edFill']) $(id).setAttribute('aria-pressed', 'false'); }
   $('noTabBtn').setAttribute('aria-pressed', String(st.noTabOn));
   if (st.noTabOn && st.view === 'check') setView('final');   // tabs show in Fixed and Final
   updatePaint();
