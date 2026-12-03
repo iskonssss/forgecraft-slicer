@@ -111,6 +111,14 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
 .zoom { display: flex; gap: 4px; }
 .zoom .btn { padding: 6px 10px; font-family: var(--f-num); }
+.editbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); }
+.editbar .edlabel { font-weight: 700; color: var(--forest); margin-right: 4px; }
+.editbar .edsize { display: inline-flex; align-items: center; gap: 6px; width: 150px; }
+.editbar .edsize output { font-family: var(--f-num); font-size: 12.5px; white-space: nowrap; }
+.editbar .note { flex: 1 1 200px; }
+.editbar .btn[aria-pressed="true"] { background: var(--bad); border-color: var(--bad); color: #fff; }
+.nudge { display: grid; grid-template-columns: repeat(3, 38px); gap: 4px; }
+.nudge .btn { padding: 6px 0; font-size: 15px; }
 .chips { display: flex; gap: 8px; padding: 10px 16px 0; flex-wrap: wrap; }
 .chip { font-family: var(--f-num); font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .chip.bad { background: rgba(210,63,49,.1); border-color: rgba(210,63,49,.35); color: #9c2a1f; }
@@ -123,6 +131,8 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .paper canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
 #maskCv { opacity: 0.32; display: none; pointer-events: none; }
 #noTabCv { opacity: 0.38; pointer-events: none; }
+#editCv { pointer-events: none; }
+.paper.objpick { cursor: crosshair; }
 .paper.fixmask #maskCv { display: block; }
 .paper.painting { cursor: none; }
 .ring.notab { border-color: var(--bad); }
@@ -160,15 +170,15 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     </div>
     <input type="file" id="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" hidden>
     <button class="btn" id="pasteBtn">Paste image from clipboard</button>
+    <label class="check"><input type="checkbox" id="invert"> Image is white on a black background</label>
     <div class="filename" id="fname"></div>
   </section>
 
   <section class="card">
     <h2><span class="n">2</span> Use &amp; size</h2>
-    <div class="seg" role="group" aria-label="How the design will be used" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="seg" role="group" aria-label="How the design will be used">
       <button id="useSpin" aria-pressed="true">Spinner</button>
       <button id="useRaise" aria-pressed="false">Solid shape</button>
-      <button id="useCut" aria-pressed="false">Cutting tool</button>
     </div>
     <p class="note" id="useNote">The design goes inside the Ø36 mm spinner ring with its two pivot cones.</p>
     <div id="spinFields" style="display:flex;flex-direction:column;gap:10px">
@@ -181,18 +191,14 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
         <label for="sizePct" style="font-weight:600">Size</label>
         <div class="rangeRow"><input id="sizePct" type="range" min="60" max="110" step="1" value="100"><output id="sizeOut" for="sizePct">100%</output></div>
       </div>
-      <div class="row" style="align-items:center">
-        <label for="moveX" style="font-weight:600">Move</label>
-        <span class="num"><input id="moveX" type="number" min="-10" max="10" step="0.5" value="0" inputmode="decimal" aria-label="Move right (mm)"><span>→ mm</span></span>
-        <span class="num"><input id="moveY" type="number" min="-10" max="10" step="0.5" value="0" inputmode="decimal" aria-label="Move up (mm)"><span>↑ mm</span></span>
-      </div>
-    </div>
-    <div id="plateBox" hidden>
-      <label class="check"><input type="checkbox" id="plateOn" checked> Cutting into a circle</label>
-      <div class="field" id="plateField" style="margin-top:8px">
-        <label for="plateMm">Circle diameter</label>
-        <span class="num"><input id="plateMm" type="number" min="5" max="300" step="0.5" value="33" inputmode="decimal"><span>mm</span></span>
-        <span class="hint">Centred on the design. The rim between the cutter and the circle edge is kept at least as wide as the thinnest printable line.</span>
+      <div class="row" style="align-items:center;gap:14px">
+        <span style="font-weight:600">Move</span>
+        <div class="nudge" role="group" aria-label="Nudge the design 0.25 mm">
+          <span></span><button class="btn" data-nudge="0,1" aria-label="Move up">↑</button><span></span>
+          <button class="btn" data-nudge="-1,0" aria-label="Move left">←</button><button class="btn" id="nudgeReset" aria-label="Back to centre" title="Back to centre">•</button><button class="btn" data-nudge="1,0" aria-label="Move right">→</button>
+          <span></span><button class="btn" data-nudge="0,-1" aria-label="Move down">↓</button><span></span>
+        </div>
+        <span class="note" id="moveOut">Centred. Each press moves 0.25 mm.</span>
       </div>
     </div>
     <div class="field" id="widthField" hidden>
@@ -250,7 +256,6 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
           <div class="rangeRow"><input id="tipMm" type="range" min="0" max="3" step="0.1" value="1"><output id="tipOut" for="tipMm">1 mm</output></div>
           <p class="note">Ends of tails, spike corners and other points that taper into a thicker shape. Thin lines are still fixed.</p>
         </div>
-        <label class="check"><input type="checkbox" id="invert"> Image is white on a black background</label>
       </div>
     </details>
   </section>
@@ -275,7 +280,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="row">
           <button class="btn" id="noTabBtn" aria-pressed="false">Paint no-tab areas</button>
-          <button class="btn" id="noTabErase" aria-pressed="false">Eraser</button>
+          <button class="btn" id="noTabErase" aria-pressed="false">Rub out red</button>
           <button class="btn" id="noTabUndo">Undo</button>
           <button class="btn" id="noTabClear">Clear</button>
         </div>
@@ -292,10 +297,6 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
   <section class="card">
     <h2><span class="n">5</span> SVG for Tinkercad</h2>
-    <div class="seg" id="exportSeg" role="group" aria-label="What to export" hidden>
-      <button id="expCutter" aria-pressed="true">Cutter (Hole)</button>
-      <button id="expDisc" aria-pressed="false">Finished disc</button>
-    </div>
     <button class="btn" id="download">Download fixed SVG</button>
     <button class="btn" id="copy">Copy SVG code</button>
     <p class="status" id="status" role="status"></p>
@@ -317,12 +318,22 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
       <button class="btn" data-z="4" aria-pressed="false">4×</button>
     </div>
   </div>
+  <div class="editbar" role="group" aria-label="Edit the picture">
+    <span class="edlabel">Edit the picture</span>
+    <button class="btn" id="edObj" aria-pressed="false">Erase object</button>
+    <button class="btn" id="edBrush" aria-pressed="false">Erase brush</button>
+    <span class="edsize"><input id="edSize" type="range" min="0.5" max="10" step="0.5" value="2" aria-label="Eraser size"><output id="edSizeOut" for="edSize">2 mm</output></span>
+    <button class="btn" id="edUndo">Undo</button>
+    <button class="btn" id="edReset">Reset</button>
+    <span class="note" id="edNote">Remove stray bits of the screenshot before it's thickened.</span>
+  </div>
   <div class="chips" id="chips"></div>
   <div class="stage" id="stage">
     <div class="paper" id="paper">
       <canvas id="viewCv"></canvas>
       <canvas id="maskCv"></canvas>
       <canvas id="noTabCv"></canvas>
+      <canvas id="editCv"></canvas>
       <div class="ring" id="ring"></div>
     </div>
     <div class="busy" id="busy"><span>Working…</span></div>
@@ -644,7 +655,8 @@ function labelComps(F, w, h) {
 // bridge at least widthMm wide across the narrowest point. Closest pieces are joined first.
 function makeTabs(F, w, h, ppm, opt) {
   const { lab, n, size, bb } = labelComps(F, w, h);
-  const out = { T: null, shell: null, islands: Math.max(0, n - 1), linked: 0, unlinked: 0 };
+  const out = { T: null, shell: null, islands: Math.max(0, n - 1), linked: 0, unlinked: 0, weak: 0 };
+  const bridges = [];
   if (n <= 1) return out;
   let main = 1;
   for (let c = 2; c <= n; c++) if (size[c] > size[main]) main = c;
@@ -706,19 +718,53 @@ function makeTabs(F, w, h, ppm, opt) {
         const x = i % ww, y = (i - x) / ww, d = (x - qx) ** 2 + (y - qy) ** 2;
         if (fI[i] && d < d1) { d1 = d; p1 = i; } else if (fO[i] && d < d2) { d2 = d; p2 = i; }
       }
-      // the bridge may only cover open space that lies between the two pieces, never stick out past them
+      // the bridge gets its full width, but only in open space lying between the two pieces
       clip = (x, y) => {
         const lx = x - x0, ly = y - y0; if (lx < 0 || ly < 0 || lx >= ww || ly >= wh) return false;
-        const i = ly * ww + lx, a = Math.sqrt(dI[i]), o = Math.sqrt(dO[i]);
-        return a <= best && o <= best + half / 2 && a + o <= best + 2 * tol;
+        const i = ly * ww + lx;
+        return Math.sqrt(dI[i]) + Math.sqrt(dO[i]) <= best + half;
       };
-      stamp(p1 % ww + x0, ((p1 / ww) | 0) + y0, p2 % ww + x0, ((p2 / ww) | 0) + y0);
+      const br = [p1 % ww + x0, ((p1 / ww) | 0) + y0, p2 % ww + x0, ((p2 / ww) | 0) + y0];
+      stamp(...br); bridges.push({ c: e.c, br });
       conn[e.c] = 1; out.linked++;
     }
   }
   for (let c = 1; c <= n; c++) if (!conn[c]) out.unlinked++;
-  // the printed tab overlaps a little into the pieces so they fuse
-  const dT = edt(T, w, h), ov = (0.4 * ppm) ** 2, shell = new Uint8Array(w * h), vis = new Uint8Array(w * h);
+  // Check the tab layer the way a slicer sees it: anything narrower than a nozzle path
+  // disappears. Pieces whose joint doesn't survive get a wider, unclipped bridge.
+  const nozzle = (opt.checkMm || 0.6) * ppm / 2;
+  const weakOnes = () => {
+    const U = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) U[i] = F[i] || T[i] ? 1 : 0;
+    const bgU = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) bgU[i] = U[i] ? 0 : 1;
+    const dU = edt(bgU, w, h), core = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) if (dU[i] >= nozzle * nozzle) core[i] = 1;
+    const dC = edt(core, w, h), O = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) if (U[i] && dC[i] <= (nozzle + 1) * (nozzle + 1)) O[i] = 1;
+    const L = labelComps(O, w, h).lab;
+    const labOf = c => { const cnt = new Map(); for (let i = 0; i < w * h; i++) if (lab[i] === c && L[i]) cnt.set(L[i], (cnt.get(L[i]) || 0) + 1);
+      let bestL = 0, bn = 0; for (const [k, v] of cnt) if (v > bn) { bn = v; bestL = k; } return bestL; };
+    const mainL = labOf(main);
+    return bridges.filter(b => { const l = labOf(b.c); return l && l !== mainL; });
+  };
+  let weak = bridges.length ? weakOnes() : [];
+  if (weak.length) {
+    clip = null;
+    for (const b of weak) {   // wider bridge, allowed into any open space (minus no-tab areas)
+      const [ax, ay, bx, by] = b.br, r = Math.max(half, 1.25 * ppm);
+      const X0 = Math.max(0, Math.floor(Math.min(ax, bx) - r)), X1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx) + r));
+      const Y0 = Math.max(0, Math.floor(Math.min(ay, by) - r)), Y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by) + r));
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
+      for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+        let t = ((x - ax) * dx + (y - ay) * dy) / L2; t = Math.max(0, Math.min(1, t));
+        const qx = ax + t * dx - x, qy = ay + t * dy - y, gi = y * w + x;
+        if (qx * qx + qy * qy <= r * r && !(ex && ex[gi])) T[gi] = 1;
+      }
+    }
+    out.weak = weakOnes().length;
+  }
+  // the printed tab sinks 1 mm into the pieces so it fuses with them
+  const dT = edt(T, w, h), ov = (1.0 * ppm) ** 2, shell = new Uint8Array(w * h), vis = new Uint8Array(w * h);
   let any = false;
   for (let i = 0; i < w * h; i++) {
     if (T[i] && !F[i]) { vis[i] = 1; any = true; }
@@ -984,7 +1030,7 @@ const st = {
   src: null, name: 'example', isExample: true,
   geom: null, B0: null, B: null, an: null, res: null,
   view: 'check', mode: 'auto', use: 'spin', exp: 'cutter', tool: 'brush', zoom: 1, inside: null,
-  strokes: [], noTab: [], noTabOn: false, noTabErase: false, paint: null, pending: 0, running: false, err: ''
+  strokes: [], noTab: [], edits: [], editTool: null, move: { x: 0, y: 0 }, noTabOn: false, noTabErase: false, paint: null, pending: 0, running: false, err: ''
 };
 
 function num(id, lo, hi, dflt) {
@@ -1002,14 +1048,14 @@ function params() {
     tipMm: num('tipMm', 0, 5, 1),
     overlapMm: num('overlapMm', -2, 1.5, 0.5),
     sizePct: num('sizePct', 40, 120, 100),
-    moveX: num('moveX', -15, 15, 0),
-    moveY: num('moveY', -15, 15, 0),
+    moveX: st.move.x,
+    moveY: st.move.y,
     heightMm: num('heightMm', 0.6, 50, 6),
     tabsOn: $('tabsOn').checked,
     tabMm: num('tabMm', 0.4, 20, 2),
     tabWMm: num('tabWMm', 0.8, 10, 2),
-    plateOn: $('plateOn').checked,
-    plateMm: num('plateMm', 5, 300, 33),
+    plateOn: false,
+    plateMm: 33,
     brushMm: num('brush', 0.5, 20, 4)
   };
 }
@@ -1086,6 +1132,7 @@ async function stageRender(p) {
   const pw = Math.max(8, Math.round(src.sw * ps)), ph = Math.max(8, Math.round(src.sh * ps));
   const pcv = await renderRegion(src, src.ox, src.oy, src.sw, src.sh, pw, ph, p.invert);
   const PB = toBinary(pcv, p.thr, p.invert);
+  applyEdits(PB, { w: pw, h: ph, rx: src.ox, ry: src.oy, s: pw / src.sw });
   removeSmall(PB, pw, ph, Math.max(6, pw * ph * 0.00005), 1, true);
   let x0 = pw, x1 = -1, y0 = ph, y1 = -1;
   for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) if (PB[y * pw + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -1127,7 +1174,7 @@ async function stageRender(p) {
     }
   }
   st.geom = { w: GW, h: GH, s, rx, ry, pxPerMm, rPx, hMm, reduced, circle };
-  for (const c of [$('viewCv'), $('maskCv'), $('noTabCv')]) { c.width = GW; c.height = GH; }
+  for (const c of [$('viewCv'), $('maskCv'), $('noTabCv'), $('editCv')]) { c.width = GW; c.height = GH; }
   layoutPaper();
 }
 // Spinner template: fixed ring + two pivot cones. The design is scaled to the largest size
@@ -1161,7 +1208,7 @@ async function stageRenderSpinner(p, PB, pw, ph, sx, sy, cw, ch) {
   st.inside = null;
   st.geom = { w: GW, h: GH, s, rx, ry, pxPerMm, rPx, hMm: SPIN.od, reduced: false, circle: null,
     spin: { cx: cxp, cy: cyp, rIn, rOut, designMm: 2 * fitR } };
-  for (const cvs of [$('viewCv'), $('maskCv'), $('noTabCv')]) { cvs.width = GW; cvs.height = GH; }
+  for (const cvs of [$('viewCv'), $('maskCv'), $('noTabCv'), $('editCv')]) { cvs.width = GW; cvs.height = GH; }
   layoutPaper();
 }
 function convexHull(P) {
@@ -1192,9 +1239,49 @@ function minCircle(P) {
   }
   return c;
 }
+// Picture clean-up, replayed on every rebuild: brush erases and whole-shape erases (by a point
+// on the shape), all in source-image coordinates so they survive resizing.
+function applyEdits(B, g) {
+  if (!st.edits.length) return;
+  const w = g.w, h = g.h;
+  let cv = null, ctx = null;
+  const flush = () => {
+    if (!ctx) return;
+    const d = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 0, k = 3; i < w * h; i++, k += 4) if (d[k] > 0) B[i] = 0;
+    ctx = null;
+  };
+  for (const op of st.edits) {
+    if (op.type === 'erase') {
+      if (!ctx) { cv = document.createElement('canvas'); cv.width = w; cv.height = h; ctx = cv.getContext('2d'); ctx.fillStyle = ctx.strokeStyle = '#000'; ctx.lineCap = ctx.lineJoin = 'round'; }
+      paintStroke(ctx, op, 0, g);
+    } else if (op.type === 'obj') {
+      flush();
+      const gx = Math.round((op.pt[0] - g.rx) * g.s), gy = Math.round((op.pt[1] - g.ry) * g.s);
+      const rad = Math.max(2, Math.ceil(op.rSrc * g.s));   // forgiving click: nearest shape within ~1 mm
+      let seed = -1, bd = Infinity;
+      for (let y = Math.max(0, gy - rad); y <= Math.min(h - 1, gy + rad); y++)
+        for (let x = Math.max(0, gx - rad); x <= Math.min(w - 1, gx + rad); x++) {
+          const d = (x - gx) ** 2 + (y - gy) ** 2;
+          if (B[y * w + x] && d < bd && d <= rad * rad) { bd = d; seed = y * w + x; }
+        }
+      if (seed < 0) continue;
+      const stack = [seed]; B[seed] = 0;
+      while (stack.length) {
+        const q = stack.pop(), x = q % w, y = (q - x) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const r = ny * w + nx; if (B[r]) { B[r] = 0; stack.push(r); }
+        }
+      }
+    }
+  }
+  flush();
+}
 function stageAnalyse(p) {
   const g = st.geom;
   const B = st.B0.slice();
+  applyEdits(B, g);
   const a = Math.round((p.speckMm * g.pxPerMm) ** 2);
   removeSmall(B, g.w, g.h, a, 1, true);
   removeSmall(B, g.w, g.h, a, 0, false);
@@ -1308,8 +1395,11 @@ function draw() {
   const O = pack(COLORS.off), OI = pack(COLORS.offInk);
   const B = st.B, an = st.an, res = st.res, N = g.w * g.h, ins = st.inside, cut = st.use === 'cut';
   const gain = cut ? res.trimmed : res.added;
-  const TB = pack(COLORS.tab), tabs = st.view !== 'check' && res.tabs && res.tabs.T;
+  const editing = st.paint === 'edit';
+  const TB = pack(COLORS.tab), tabs = !editing && st.view !== 'check' && res.tabs && res.tabs.T;
+  const ec = $('editCv').getContext('2d'); ec.clearRect(0, 0, g.w, g.h);
   for (let i = 0; i < N; i++) {
+    if (editing) { px[i] = (ins && !ins[i]) ? O : (B[i] ? I : P); continue; }
     if (tabs && tabs[i]) { px[i] = TB; continue; }
     if (ins && !ins[i]) { px[i] = (B[i] && st.view !== 'final') ? OI : O; continue; }
     if (st.view === 'check') px[i] = an.keptT[i] ? R : (B[i] ? I : P);
@@ -1363,6 +1453,7 @@ function updateChips() {
     if (tb.off) html += `<span class="chip warn">${tb.islands} floating piece${tb.islands === 1 ? '' : 's'}, no tabs</span>`;
     else {
       if (tb.linked) html += `<span class="chip good">${tb.linked} floating piece${tb.linked === 1 ? '' : 's'} joined with tabs</span>`;
+      if (tb.weak) html += `<span class="chip bad">${tb.weak} tab${tb.weak === 1 ? ' is' : 's are'} too thin to print: check the blue in Final view or clear the red no-tab paint there</span>`;
       if (tb.unlinked) html += `<span class="chip bad">${tb.unlinked} piece${tb.unlinked === 1 ? '' : 's'} not joined (${st.noTab.length ? 'no-tab area, or ' : ''}over 5 mm away): ${tb.unlinked === 1 ? 'it' : 'they'} will fall out</span>`;
     }
   }
@@ -1380,7 +1471,6 @@ function updateChips() {
     (g.spin ? '. The SVG has the ring and design only; the pivot cones are in the STL/3MF.'
       : disc ? '. It is the finished disc, ready to print.'
       : st.use === 'cut' ? ` and make it a Hole.${g.circle ? ` Centre it on your Ø ${g.circle.dMm} mm cylinder with Align.` : ''}` : '.');
-  $('exportSeg').hidden = !(st.use === 'cut' && g.circle);
   setExport(!!eb);
   const can3d = !!(r.solid && bboxOf(r.solid, g.w, g.h));
   $('dlStl').disabled = $('dl3mf').disabled = !can3d;
@@ -1421,8 +1511,8 @@ function drawMask() {
     for (const s of MASKS[t].list()) paintStroke(ctx, s, 0);
   }
 }
-function paintStroke(ctx, s, from) {
-  const g = st.geom, rp = s.rMm * g.pxPerMm;
+function paintStroke(ctx, s, from, gg) {
+  const g = gg || st.geom, rp = s.rSrc ? s.rSrc * g.s : s.rMm * g.pxPerMm;
   ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
   ctx.lineWidth = rp * 2;
   const pt = q => [(q[0] - g.rx) * g.s, (q[1] - g.ry) * g.s];
@@ -1448,20 +1538,31 @@ function evToSrc(e) {
 function moveRing(e) {
   const ring = $('ring'), g = st.geom; if (!g) return;
   const r = $('paper').getBoundingClientRect();
-  if (!st.paint) { ring.style.display = 'none'; return; }
-  const rMm = st.paint === 'notab' ? num('noTabBrush', 0.5, 20, 2) : params().brushMm;
+  if (!st.paint || (st.paint === 'edit' && st.editTool === 'obj')) { ring.style.display = 'none'; return; }
+  const rMm = st.paint === 'notab' ? num('noTabBrush', 0.5, 20, 2) : st.paint === 'edit' ? num('edSize', 0.5, 20, 2) : params().brushMm;
   const dia = 2 * rMm * g.pxPerMm * r.width / g.w;
   ring.style.width = ring.style.height = dia + 'px';
   ring.style.left = (e.clientX - r.left) + 'px'; ring.style.top = (e.clientY - r.top) + 'px';
   ring.style.display = 'block';
-  ring.classList.toggle('erase', st.paint === 'notab' ? st.noTabErase : st.tool === 'erase');
+  ring.classList.toggle('erase', st.paint === 'edit' || (st.paint === 'notab' ? st.noTabErase : st.tool === 'erase'));
   ring.classList.toggle('notab', st.paint === 'notab');
 }
 const paperEl = $('paper');
 let curTarget = null;
 paperEl.addEventListener('pointerdown', e => {
   if (!st.paint || !st.geom) return;
-  e.preventDefault(); paperEl.setPointerCapture(e.pointerId);
+  e.preventDefault();
+  if (st.paint === 'edit') {
+    const srcPerMm = st.geom.pxPerMm / st.geom.s;
+    if (st.editTool === 'obj') { st.edits.push({ type: 'obj', pt: evToSrc(e), rSrc: 1.0 * srcPerMm }); schedule(1); return; }
+    paperEl.setPointerCapture(e.pointerId);
+    curTarget = 'edit';
+    curStroke = { type: 'erase', erase: false, rSrc: num('edSize', 0.5, 20, 2) * srcPerMm, pts: [evToSrc(e)] };
+    st.edits.push(curStroke);
+    paintStroke(editCtx(), curStroke, 0);
+    return;
+  }
+  paperEl.setPointerCapture(e.pointerId);
   curTarget = st.paint;
   curStroke = curTarget === 'notab'
     ? { erase: st.noTabErase, rMm: num('noTabBrush', 0.5, 20, 2), pts: [evToSrc(e)] }
@@ -1473,15 +1574,18 @@ paperEl.addEventListener('pointermove', e => {
   moveRing(e);
   if (!curStroke) return;
   curStroke.pts.push(evToSrc(e));
-  paintStroke(maskCtx(curTarget), curStroke, curStroke.pts.length - 1);
+  paintStroke(curTarget === 'edit' ? editCtx() : maskCtx(curTarget), curStroke, curStroke.pts.length - 1);
 });
-const endStroke = () => { if (curStroke) { curStroke = null; schedule(3); } };
+const endStroke = () => { if (curStroke) { const t = curTarget; curStroke = null; schedule(t === 'edit' ? 1 : 3); } };
+// live white "rubber" while erasing; cleared once the rebuilt picture is drawn
+function editCtx() { const c = $('editCv').getContext('2d'); c.fillStyle = c.strokeStyle = '#ffffff'; c.lineCap = c.lineJoin = 'round'; return c; }
 paperEl.addEventListener('pointerup', endStroke);
 paperEl.addEventListener('pointercancel', endStroke);
 paperEl.addEventListener('pointerleave', () => { $('ring').style.display = 'none'; });
 function updatePaint() {
-  st.paint = st.noTabOn ? 'notab' : (st.mode === 'paint' ? 'fix' : null);
-  paperEl.classList.toggle('painting', !!st.paint);
+  st.paint = st.editTool ? 'edit' : st.noTabOn ? 'notab' : (st.mode === 'paint' ? 'fix' : null);
+  paperEl.classList.toggle('painting', !!st.paint && !(st.paint === 'edit' && st.editTool === 'obj'));
+  paperEl.classList.toggle('objpick', st.paint === 'edit' && st.editTool === 'obj');
   paperEl.classList.toggle('fixmask', st.mode === 'paint');
 }
 
@@ -1498,7 +1602,7 @@ function setMode(m) {
 }
 function setUse(u) {
   st.use = u;
-  setPressed(['useSpin', 'useRaise', 'useCut'], { spin: 'useSpin', raise: 'useRaise', cut: 'useCut' }[u]);
+  setPressed(['useSpin', 'useRaise'], u === 'spin' ? 'useSpin' : 'useRaise');
   $('useNote').textContent = {
     spin: 'The design goes inside the Ø36 mm spinner ring with its two pivot cones.',
     raise: 'Checks the black lines themselves.',
@@ -1507,29 +1611,50 @@ function setUse(u) {
   $('spinFields').style.display = u === 'spin' ? 'flex' : 'none';
   $('widthField').hidden = u === 'spin';
   $('modeAuto').textContent = u === 'raise' ? 'All thin lines' : 'All thin gaps';
-  $('plateBox').hidden = u !== 'cut';
   schedule(1);
 }
-$('plateOn').addEventListener('change', () => { $('plateField').hidden = !$('plateOn').checked; schedule(1); });
-$('plateMm').addEventListener('input', () => debounce('r', () => schedule(1), 450));
 function setExp(e) {
   st.exp = e;
   setPressed(['expCutter', 'expDisc'], e === 'cutter' ? 'expCutter' : 'expDisc');
   draw();
 }
-$('expCutter').onclick = () => setExp('cutter');
-$('expDisc').onclick = () => setExp('disc');
 $('useSpin').onclick = () => setUse('spin');
 $('useRaise').onclick = () => setUse('raise');
-for (const id of ['overlapMm', 'moveX', 'moveY']) $(id).addEventListener('input', () => debounce('r', () => schedule(1), 400));
+$('overlapMm').addEventListener('input', () => debounce('r', () => schedule(1), 400));
+function showMove() {
+  const m = st.move, f = v => (v > 0 ? '+' : '') + v.toFixed(2);
+  $('moveOut').textContent = m.x || m.y ? `${f(m.x)} mm across, ${f(m.y)} mm up` : 'Centred. Each press moves 0.25 mm.';
+}
+document.querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
+  const [dx, dy] = b.dataset.nudge.split(',').map(Number);
+  st.move.x = Math.round((st.move.x + dx * 0.25) * 100) / 100;
+  st.move.y = Math.round((st.move.y + dy * 0.25) * 100) / 100;
+  showMove(); debounce('r', () => schedule(1), 150);
+});
+$('nudgeReset').onclick = () => { st.move = { x: 0, y: 0 }; showMove(); schedule(1); };
 $('sizePct').addEventListener('input', () => { $('sizeOut').textContent = $('sizePct').value + '%'; debounce('r', () => schedule(1), 300); });
-$('useCut').onclick = () => setUse('cut');
 $('modeAuto').onclick = () => setMode('auto');
 $('modePaint').onclick = () => setMode('paint');
 $('toolBrush').onclick = () => { st.tool = 'brush'; setPressed(['toolBrush', 'toolErase'], 'toolBrush'); };
 $('toolErase').onclick = () => { st.tool = 'erase'; setPressed(['toolBrush', 'toolErase'], 'toolErase'); };
+function setEditTool(t) {
+  st.editTool = st.editTool === t ? null : t;
+  $('edObj').setAttribute('aria-pressed', String(st.editTool === 'obj'));
+  $('edBrush').setAttribute('aria-pressed', String(st.editTool === 'brush'));
+  if (st.editTool) { st.noTabOn = false; $('noTabBtn').setAttribute('aria-pressed', 'false'); }
+  $('edNote').textContent = st.editTool === 'obj' ? 'Click any shape to delete it. Click the button again when you are done.'
+    : st.editTool === 'brush' ? 'Brush over the parts to remove. Click the button again when you are done.'
+    : 'Remove stray bits of the screenshot before it\'s thickened.';
+  updatePaint(); draw();
+}
+$('edObj').onclick = () => setEditTool('obj');
+$('edBrush').onclick = () => setEditTool('brush');
+$('edUndo').onclick = () => { if (st.edits.length) { st.edits.pop(); schedule(1); } };
+$('edReset').onclick = () => { if (st.edits.length) { st.edits = []; schedule(1); } };
+$('edSize').addEventListener('input', () => { $('edSizeOut').textContent = $('edSize').value + ' mm'; });
 $('noTabBtn').onclick = () => {
   st.noTabOn = !st.noTabOn;
+  if (st.noTabOn && st.editTool) { st.editTool = null; $('edObj').setAttribute('aria-pressed', 'false'); $('edBrush').setAttribute('aria-pressed', 'false'); }
   $('noTabBtn').setAttribute('aria-pressed', String(st.noTabOn));
   if (st.noTabOn && st.view === 'check') setView('final');   // tabs show in Fixed and Final
   updatePaint();
@@ -1573,7 +1698,7 @@ async function openFile(file) {
     if (st.src && st.src.url) URL.revokeObjectURL(st.src.url);
     st.src = isSvg ? await srcFromSvgText(await file.text()) : await srcFromBlob(file);
     st.name = (file.name || 'pasted-image').replace(/\.[^.]+$/, '');
-    st.isExample = false; st.strokes = []; st.noTab = [];
+    st.isExample = false; st.strokes = []; st.noTab = []; st.edits = []; st.move = { x: 0, y: 0 }; showMove();
     showName();
     setView('check');
     schedule(1);
