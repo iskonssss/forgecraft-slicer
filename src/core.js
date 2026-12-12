@@ -182,11 +182,15 @@ var ForgecraftCore = (function () {
       return best;
     }
 
-    // grow flat regions
+    // grow flat regions: neighbouring up-facing faces in the same plane. Grouping by plane (not by
+    // exact height) keeps a slightly tilted letter top as one region instead of dozens of slivers.
+    function samePlane(g, h) {
+      return N[g * 3] * N[h * 3] + N[g * 3 + 1] * N[h * 3 + 1] + N[g * 3 + 2] * N[h * 3 + 2] > 0.999999;
+    }
     var regionOf = new Int32Array(nf).fill(-1), regions = [];
     for (f = 0; f < nf; f++) {
       if (!isUp[f] || regionOf[f] >= 0) continue;
-      var rid = regions.length, z0 = Zc[f], stack = [f], faces = [];
+      var rid = regions.length, stack = [f], faces = [];
       regionOf[f] = rid;
       while (stack.length) {
         var g = stack.pop();
@@ -195,13 +199,26 @@ var ForgecraftCore = (function () {
           var nb = edges.get(ekey(F[g * 3 + e], F[g * 3 + (e + 1) % 3]));
           for (var q = 0; q < nb.length; q++) {
             var h = nb[q];
-            if (h !== g && isUp[h] && regionOf[h] < 0 && Math.abs(Zc[h] - z0) < 0.01) {
+            if (h !== g && isUp[h] && regionOf[h] < 0 && samePlane(g, h)) {
               regionOf[h] = rid; stack.push(h);
             }
           }
         }
       }
-      regions.push({ id: rid, z: z0, faces: faces, area: 0, supported: 0, cliff: 0, text: false, paint: false });
+      // height (area-weighted), lowest and highest point, and how far the surface leans from level
+      var za = 0, aa = 0, zlo = Infinity, zhi = -Infinity, sx = 0, sy = 0, sz = 0;
+      for (var t = 0; t < faces.length; t++) {
+        var fg = faces[t];
+        za += Zc[fg] * A[fg]; aa += A[fg];
+        sx += N[fg * 3] * A[fg]; sy += N[fg * 3 + 1] * A[fg]; sz += N[fg * 3 + 2] * A[fg];
+        for (e = 0; e < 3; e++) { var vz = V[F[fg * 3 + e] * 3 + 2]; if (vz < zlo) zlo = vz; if (vz > zhi) zhi = vz; }
+      }
+      var sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
+      regions.push({
+        id: rid, z: aa > 0 ? za / aa : Zc[f], zmin: zlo, zmax: zhi,
+        tilt: Math.acos(Math.min(1, sz / sl)) * 180 / Math.PI,
+        faces: faces, area: 0, supported: 0, cliff: 0, text: false, paint: false
+      });
     }
     // classify region edges
     regions.forEach(function (r) {
@@ -220,15 +237,16 @@ var ForgecraftCore = (function () {
           var ax = V[i * 3], ay = V[i * 3 + 1], bx = V[j * 3], by = V[j * 3 + 1];
           var len = Math.hypot(bx - ax, by - ay);
           if (len < 1e-6) continue;
+          var ez = (V[i * 3 + 2] + V[j * 3 + 2]) / 2;   // this edge's own height (tops can lean)
           if (other >= 0) {
             // wall going up from this edge -> neutral
             var oa = F[other * 3] * 3, ob = F[other * 3 + 1] * 3, oc = F[other * 3 + 2] * 3;
-            if (Math.max(V[oa + 2], V[ob + 2], V[oc + 2]) > r.z + 0.02) continue;
+            if (Math.max(V[oa + 2], V[ob + 2], V[oc + 2]) > ez + 0.02) continue;
           }
           // outward = right of the directed edge (faces are counter-clockwise from above)
           var ox = (by - ay) / len, oy = -(bx - ax) / len;
           var mx = (ax + bx) / 2 + ox * 0.25, my = (ay + by) / 2 + oy * 0.25;
-          var zb = surfaceBelow(mx, my, r.z - 0.05);
+          var zb = surfaceBelow(mx, my, ez - 0.05);
           if (zb !== null && zb > 0.15) sup += len; else cliff += len;
         }
       }
@@ -270,7 +288,7 @@ var ForgecraftCore = (function () {
     // Side walls in the coloured band just under each top (to match the
     // "fill by height range" result). Only faces fully inside the band count.
     regions.forEach(function (r) {
-      var zc = r.z - band - 1e-4, zt = r.z + 1e-4, seen = new Set(), stack = [];
+      var zc = r.zmin - band - 1e-4, zt = r.zmax + 1e-4, seen = new Set(), stack = [];
       function okWall(f) {
         if (regionOf[f] >= 0 || N[f * 3 + 2] > 0.9995) return false;
         for (var e = 0; e < 3; e++) { var z = V[F[f * 3 + e] * 3 + 2]; if (z < zc || z > zt) return false; }
@@ -298,8 +316,12 @@ var ForgecraftCore = (function () {
       }
     });
 
-    var textArea = 0, heights = {};
-    regions.forEach(function (r) { if (r.text) { textArea += r.area; heights[r.z.toFixed(2)] = 1; } });
+    var textArea = 0, heights = {}, tilt = 0, textLo = Infinity, textHi = -Infinity;
+    regions.forEach(function (r) {
+      if (!r.text) return;
+      textArea += r.area; heights[r.z.toFixed(2)] = 1;
+      tilt = Math.max(tilt, r.tilt); textLo = Math.min(textLo, r.zmin); textHi = Math.max(textHi, r.zmax);
+    });
     return {
       regions: regions,
       regionOf: regionOf,
@@ -308,6 +330,9 @@ var ForgecraftCore = (function () {
       backing: backing ? backing.id : -1,
       textArea: textArea,
       textHeights: Object.keys(heights).map(Number),
+      // how far the letter tops lean from level (degrees), and their lowest/highest point
+      textTilt: tilt, textZ: textArea ? [textLo, textHi] : null,
+      backingTilt: backing ? backing.tilt : 0,
       kind: textArea >= 10 ? 'nameplate' : 'single'
     };
   }
@@ -321,9 +346,16 @@ var ForgecraftCore = (function () {
     opts = opts || {};
     var band = opts.band || 0.56;
     var an = analyze(mesh, opts);
-    var planes = {};
-    an.regions.forEach(function (r) { if (r.z - band > 0.05) planes[(r.z - band).toFixed(4)] = r.z - band; });
-    var zs = Object.keys(planes).map(function (k) { return planes[k]; });
+    // One cut per distinct band bottom: letters first, then the biggest other tops. Heights closer than
+    // 0.02 mm share a cut, and there are never more than MAX_CUTS, so an odd model can't blow up the
+    // triangle count (each cut splits every wall it crosses).
+    var MAX_CUTS = 12, zs = [];
+    an.regions.slice().sort(function (a, b) { return (b.text - a.text) || (b.area - a.area); }).forEach(function (r) {
+      var c = r.zmin - band;
+      if (c <= 0.05 || zs.length >= MAX_CUTS) return;
+      for (var k = 0; k < zs.length; k++) if (Math.abs(zs[k] - c) < 0.02) return;
+      zs.push(c);
+    });
     if (zs.length) {
       mesh = cutMesh(mesh, zs);
       an = analyze(mesh, opts);

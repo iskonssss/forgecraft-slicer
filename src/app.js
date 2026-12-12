@@ -149,6 +149,16 @@
     if (m.mode !== 'nameplate') return '';
     var n = letterCount(m);
     if (!n) return '<div class="note warn">No letter tops coloured. Click the letters in the preview.</div>';
+    // a model rotated slightly in Tinkercad: uneven letters (and, if the whole thing leans, not flat on the bed)
+    if (m.an.backingTilt > 0.1) {
+      return '<div class="note warn">The whole model is tilted ' + m.an.backingTilt.toFixed(1) + '°, so it won\'t sit flat on the bed ' +
+        'and the letters come out uneven. It was probably rotated slightly in Tinkercad: straighten it there and export again.</div>';
+    }
+    if (m.an.textTilt > 0.1) {
+      return '<div class="note warn">The letter tops are tilted ' + m.an.textTilt.toFixed(1) + '° (' + m.an.textZ[0].toFixed(2) + ' to ' +
+        m.an.textZ[1].toFixed(2) + ' mm), so some letters are thicker than others. They were probably rotated slightly in Tinkercad: ' +
+        'straighten them there and export again.</div>';
+    }
     var hs = {};
     m.an.regions.forEach(function (r) { if (r.paint) hs[r.z.toFixed(1)] = 1; });
     var odd = Object.keys(hs).filter(function (z) { return Math.abs(+z - 6) > 0.05; });
