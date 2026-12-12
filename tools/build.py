@@ -399,7 +399,6 @@ def bundle_site():
     open(os.path.join(SITE, "index.html"), "w", encoding="utf-8").write(html)
 
     # the other tools: copied as they come from Claude, plus the shared bar, app icon and offline support
-    shell = []
     head = ('<link rel="manifest" href="../manifest.webmanifest">\n<meta name="theme-color" content="#13261B">\n'
             '<link rel="icon" type="image/png" href="../icons/icon-192.png">\n<link rel="apple-touch-icon" href="../icons/icon-192.png">')
     sw_reg = ("<script>if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) "
@@ -413,8 +412,6 @@ def bundle_site():
         for old, new in a.get("replace", []):
             text = text.replace(old, new)
         open(page, "w", encoding="utf-8").write(inject(text, head, nav_html(apps, a["folder"] + "/", "../") + sw_reg))
-        for f in sorted(os.listdir(out_dir)):
-            shell.append("./" + a["folder"] + "/" + ("" if f == "index.html" else f))
 
     # offline cache version changes whenever any page or file changes
     digest = hashlib.sha1()
@@ -422,8 +419,7 @@ def bundle_site():
         for f in sorted(files):
             digest.update(open(os.path.join(dirpath, f), "rb").read())
     version = digest.hexdigest()[:12]
-    sw = open(os.path.join(SRC, "sw.js"), encoding="utf-8").read().replace("__VERSION__", version) \
-        .replace("/*__APP_FILES__*/", "".join(", " + json.dumps(s) for s in shell))
+    sw = open(os.path.join(SRC, "sw.js"), encoding="utf-8").read().replace("__VERSION__", version)
     open(os.path.join(SITE, "sw.js"), "w", encoding="utf-8").write(sw)
     shutil.copyfile(os.path.join(SRC, "manifest.webmanifest"), os.path.join(SITE, "manifest.webmanifest"))
     for f in glob.glob(os.path.join(SRC, "icons", "*.png")):
