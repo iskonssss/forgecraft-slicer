@@ -37,6 +37,8 @@ jobs:
       SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     outputs:
       publish: ${{ steps.ver.outputs.publish }}
+      missing_zip: ${{ steps.ver.outputs.missing_zip }}
+      latest: ${{ steps.ver.outputs.latest }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -56,12 +58,23 @@ jobs:
           $latest = $rel.tag_name.TrimStart('v')
           $m = Select-String -Path src/templates.js -Pattern '"bambuStudio":"([^"]*)"'
           $built = if ($m) { $m.Matches[0].Groups[1].Value } else { 'none' }
-          $asset = $rel.assets | Where-Object { $_.name -like 'Bambu_Studio_win*.zip' } | Select-Object -First 1
+          # The portable Windows build is the release's .zip. Bambu has named it both
+          # Bambu_Studio_win-v<ver>-<date>.zip and Bambu_Studio_v<ver>-<date>.zip, so take any
+          # .zip that is not for Mac or Linux, preferring one with "win" in the name.
+          $zips = @($rel.assets | Where-Object { $_.name -like '*.zip' -and $_.name -notmatch 'mac|darwin|ubuntu|linux|appimage|source' })
+          $asset = $zips | Where-Object { $_.name -match 'win' } | Select-Object -First 1
+          if (-not $asset) { $asset = $zips | Select-Object -First 1 }
           $force = ('${{ inputs.rebuild }}' -eq 'true') -or ('${{ inputs.test_only }}' -eq 'true')
           $rebuild = ($latest -ne $built) -or $force
           $publish = '${{ inputs.test_only }}' -ne 'true'
-          Write-Host "Latest Bambu Studio: $latest | settings built with: $built | rebuild: $rebuild | publish: $publish"
-          if ($rebuild -and -not $asset) { throw "No Windows zip found in the Bambu Studio $latest release" }
+          $missing = $false
+          if ($rebuild -and -not $asset) {
+            # Don't block the website: keep the current printer settings, publish, and flag it (see the alert job)
+            Write-Host "::warning::No Windows zip in the Bambu Studio $latest release. Keeping the printer settings from $built."
+            $rebuild = $false; $missing = $true
+          }
+          Write-Host "Latest Bambu Studio: $latest | settings built with: $built | zip: $($asset.name) | rebuild: $rebuild | publish: $publish"
+          "missing_zip=$($missing.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "latest=$latest" >> $env:GITHUB_OUTPUT
           "url=$($asset.browser_download_url)" >> $env:GITHUB_OUTPUT
           "rebuild=$($rebuild.ToString().ToLower())" >> $env:GITHUB_OUTPUT
@@ -140,3 +153,14 @@ jobs:
       - id: deploy2
         if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v5
+
+  # The site still publishes when a new Bambu Studio has no Windows zip, but the run is marked as
+  # failed here so GitHub emails the owner: the printer settings were NOT updated to that version.
+  alert:
+    needs: [build, publish]
+    if: always() && needs.build.outputs.missing_zip == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Bambu Studio ${{ needs.build.outputs.latest }} has no Windows .zip on its GitHub release, so the printer settings were not rebuilt. The website still published with the previous settings. Check the release's files and update the zip name match in .github/workflows/build.yml."
+          exit 1
